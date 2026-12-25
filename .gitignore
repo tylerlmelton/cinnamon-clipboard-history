@@ -1,0 +1,12 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Runtime / test artifacts
+*.log
+/tmp/

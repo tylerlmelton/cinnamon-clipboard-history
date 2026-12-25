@@ -1,0 +1,67 @@
+{
+    "section-general": {
+        "type": "section",
+        "description": "General"
+    },
+    "toggle-menu-keybinding": {
+        "type": "keybinding",
+        "default": "<Super><Shift>v",
+        "description": "Toggle clipboard history menu"
+    },
+    "max-history-size": {
+        "type": "spinbutton",
+        "default": 200,
+        "min": 10,
+        "max": 5000,
+        "step": 10,
+        "units": "entries",
+        "description": "Maximum history size (excluding favorites)"
+    },
+    "entry-preview-length": {
+        "type": "spinbutton",
+        "default": 60,
+        "min": 20,
+        "max": 200,
+        "step": 5,
+        "units": "characters",
+        "description": "Entry preview length in menu"
+    },
+    "move-item-first": {
+        "type": "switch",
+        "default": true,
+        "description": "Move selected item to the top of history"
+    },
+    "strip-whitespace": {
+        "type": "switch",
+        "default": false,
+        "description": "Trim leading and trailing whitespace on copy"
+    },
+    "section-privacy": {
+        "type": "section",
+        "description": "Privacy & Storage"
+    },
+    "private-mode": {
+        "type": "switch",
+        "default": false,
+        "description": "Private mode (pause recording new clipboard entries)"
+    },
+    "cache-only-favorites": {
+        "type": "switch",
+        "default": false,
+        "description": "Only save favorites to disk (clear non-favorites on restart)"
+    },
+    "section-appearance": {
+        "type": "section",
+        "description": "Appearance & Notifications"
+    },
+    "show-topbar-preview": {
+        "type": "switch",
+        "default": false,
+        "description": "Show current clipboard preview in the panel"
+    },
+    "notify-on-copy": {
+        "type": "switch",
+        "default": false,
+        "description": "Show a notification when selecting an item from history"
+    }
+}

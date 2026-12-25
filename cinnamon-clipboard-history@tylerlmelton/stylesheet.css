@@ -1,0 +1,40 @@
+.clipboard-history-search-box {
+    padding: 6px 10px;
+}
+
+.clipboard-history-search-entry {
+    min-width: 280px;
+    padding: 4px 8px;
+}
+
+.clipboard-history-scroll {
+    max-height: 420px;
+    min-width: 320px;
+}
+
+.clipboard-history-item-label {
+    max-width: 280px;
+}
+
+.clipboard-history-action-btn {
+    padding: 2px 5px;
+    border-radius: 4px;
+}
+
+.clipboard-history-action-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.clipboard-history-favorite-icon {
+    color: #f5c211;
+}
+
+.clipboard-history-empty-label {
+    padding: 12px 16px;
+    color: rgba(255, 255, 255, 0.55);
+    font-style: italic;
+}
+
+.clipboard-history-private-panel {
+    opacity: 0.55;
+}

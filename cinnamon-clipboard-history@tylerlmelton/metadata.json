@@ -1,0 +1,8 @@
+{
+    "uuid": "cinnamon-clipboard-history@tylerlmelton",
+    "name": "Clipboard History",
+    "description": "High-performance clipboard manager for Cinnamon with instant search, favorites, private mode, and append-only persistent storage.",
+    "icon": "edit-paste",
+    "version": "1.0.0",
+    "max-instances": 1
+}
