@@ -1,0 +1,6 @@
+cinnamon-applet-clipboard-history (1.1.0) noble; urgency=medium
+
+  * Add Debian/Launchpad packaging for noble, resolute, stonking, and tenacious.
+  * Install applet system-wide to /usr/share/cinnamon/applets/cinnamon-clipboard-history@tylerlmelton.
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sun, 27 Dec 2026 20:15:54 -0600

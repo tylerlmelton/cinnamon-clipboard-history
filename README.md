@@ -3,7 +3,8 @@
 A high-performance Cinnamon desktop applet equivalent to [SUPERCILEX/gnome-clipboard-history](https://github.com/SUPERCILEX/gnome-clipboard-history).
 
 - **UUID:** `cinnamon-clipboard-history@tylerlmelton`
-- **Version:** `1.0.0`
+- **Version:** `1.1.0`
+- **Debian/Launchpad Package:** `cinnamon-applet-clipboard-history` (targets: `noble`, `resolute`, `stonking`, `tenacious`)
 
 ## Features
 - **Instant Search:** Open the panel menu (default `Super+Shift+V`) and start typing immediately to filter entries; press `Enter` to copy the top match or `Escape` to close.

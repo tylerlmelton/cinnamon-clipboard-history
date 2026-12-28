@@ -1,0 +1,19 @@
+Source: cinnamon-applet-clipboard-history
+Section: x11
+Priority: optional
+Maintainer: Tyler Melton <tylerlmelton@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/tylerlmelton/cinnamon-clipboard-history
+Vcs-Git: https://github.com/tylerlmelton/cinnamon-clipboard-history.git
+Vcs-Browser: https://github.com/tylerlmelton/cinnamon-clipboard-history
+Rules-Requires-Root: no
+
+Package: cinnamon-applet-clipboard-history
+Architecture: all
+Depends: ${misc:Depends}, cinnamon
+Description: High-performance clipboard history applet for Cinnamon
+ A Cinnamon desktop applet inspired by SUPERCILEX/gnome-clipboard-history.
+ Features instant search, O(1) deduplication and resurfacing, an append-only
+ compacting log for persistent storage, favorites pinning, private mode, and
+ event-driven clipboard monitoring.
