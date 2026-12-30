@@ -1,3 +1,12 @@
+cinnamon-applet-clipboard-history (1.2.0) noble; urgency=medium
+
+  * Add Fluent Tray & Controls inline auto-docking support (matching
+    CinnaTileApplet) with dark/light panel highlight styling, floating popup
+    geometry, and seamless Panel Edit Mode / standalone fallback.
+  * Replace deprecated require() import with Extension.getCurrentExtension().
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Tue, 29 Dec 2026 18:56:00 -0600
+
 cinnamon-applet-clipboard-history (1.1.0) noble; urgency=medium
 
   * Add Debian/Launchpad packaging for noble, resolute, stonking, and tenacious.

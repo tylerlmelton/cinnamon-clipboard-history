@@ -1,31 +1,153 @@
 const Applet = imports.ui.applet;
 const Clutter = imports.gi.Clutter;
+const Extension = imports.ui.extension;
 const GLib = imports.gi.GLib;
 const Main = imports.ui.main;
 const Meta = imports.gi.Meta;
 const PopupMenu = imports.ui.popupMenu;
 const Settings = imports.ui.settings;
+const Signals = imports.signals;
 const St = imports.gi.St;
+const Tooltips = imports.ui.tooltips;
 
-const { HistoryStore } = require('./storage');
+const UUID = 'cinnamon-clipboard-history@tylerlmelton';
+const Me = (typeof Extension.getCurrentExtension === 'function')
+    ? Extension.getCurrentExtension()
+    : { imports: imports.ui.appletManager.applets[UUID] };
+const { HistoryStore } = Me.imports.storage;
 
 const KEYBINDING_ID = 'clipboard-history-toggle-menu';
 const POLL_INTERVAL_MS = 750;
 
-class ClipboardHistoryApplet extends Applet.TextIconApplet {
+function getFluentExternalSlotRegistry() {
+    if (!globalThis.__fluentTrayExternalSlot) {
+        let reg = {
+            hosts: [],
+            registerHost(host) {
+                if (!this.hosts.includes(host))
+                    this.hosts.push(host);
+                this.emit('hosts-changed');
+            },
+            unregisterHost(host) {
+                let idx = this.hosts.indexOf(host);
+                if (idx >= 0)
+                    this.hosts.splice(idx, 1);
+                this.emit('hosts-changed');
+            },
+            notifyHostChanged(host) {
+                this.emit('host-updated', host);
+            },
+            notifyHostMenuOpened(host) {
+                this.emit('host-menu-opened', host);
+            },
+            notifyExternalMenuOpened(host, sourceWidget) {
+                this.emit('external-menu-opened', host, sourceWidget || null);
+            },
+            getHostForMonitor(monitorIndex) {
+                return this.hosts.find(h => h.getMonitorIndex() === monitorIndex) || null;
+            }
+        };
+        Signals.addSignalMethods(reg);
+        globalThis.__fluentTrayExternalSlot = reg;
+    } else if (typeof globalThis.__fluentTrayExternalSlot.notifyExternalMenuOpened !== 'function') {
+        globalThis.__fluentTrayExternalSlot.notifyExternalMenuOpened = function(host, sourceWidget) {
+            this.emit('external-menu-opened', host, sourceWidget || null);
+        };
+    }
+    return globalThis.__fluentTrayExternalSlot;
+}
+
+class ClipboardHistoryApplet extends Applet.Applet {
     constructor(metadata, orientation, panel_height, instance_id) {
         super(orientation, panel_height, instance_id);
 
         this._metadata = metadata;
+        this._orientation = orientation;
+        this.setAllowedLayout(Applet.AllowedLayout.BOTH);
+
         this._clipboard = St.Clipboard.get_default();
         this._lastClipboardText = null;
         this._ignoreNextChange = false;
         this._selectionSignalId = 0;
         this._pollTimeoutId = 0;
+        this._focusIdleId = 0;
         this._visibleEntries = [];
 
-        this.set_applet_icon_symbolic_name('edit-paste-symbolic');
-        this.set_applet_tooltip('Clipboard History');
+        this._fluentReg = getFluentExternalSlotRegistry();
+        this._dockedHost = null;
+        this._isDark = true;
+        this._fluentHostsChangedId = 0;
+        this._fluentHostUpdatedId = 0;
+        this._fluentHostMenuId = 0;
+        this._fluentExternalMenuId = 0;
+        this._panelEditModeId = 0;
+
+        // Clean Fluent outer host container (no stock .applet-box background/padding doubling)
+        this.actor.remove_style_class_name('applet-box');
+        this.actor.add_style_class_name('cbh-applet-host-box');
+
+        // Fluent Windows 11-style pill slot (reparented into Fluent Tray & Controls when docked)
+        let vertical = this._isVerticalPanel();
+        this._slot = new St.BoxLayout({
+            style_class: 'cbh-fluent-slot cbh-panel-dark',
+            reactive: !global.settings.get_boolean('panel-edit-mode'),
+            track_hover: true,
+            x_expand: true,
+            y_expand: true,
+            vertical: vertical
+        });
+
+        this._tile = new St.Bin({
+            style_class: vertical ? 'cbh-fluent-tile-vertical' : 'cbh-fluent-tile',
+            x_fill: false,
+            y_fill: false,
+            x_align: St.Align.MIDDLE,
+            y_align: St.Align.MIDDLE
+        });
+
+        this._tileContent = new St.BoxLayout({
+            style_class: 'cbh-fluent-content',
+            vertical: false
+        });
+
+        this._icon = new St.Icon({
+            icon_name: 'edit-paste-symbolic',
+            icon_type: St.IconType.SYMBOLIC,
+            style_class: 'system-status-icon cbh-panel-icon',
+            icon_size: 16
+        });
+
+        this._panelLabel = new St.Label({
+            text: '',
+            style_class: 'cbh-panel-label',
+            y_align: Clutter.ActorAlign.CENTER
+        });
+        this._panelLabel.hide();
+
+        this._tileContent.add(this._icon, { y_align: St.Align.MIDDLE, y_fill: false });
+        this._tileContent.add(this._panelLabel, { y_align: St.Align.MIDDLE, y_fill: false });
+        this._tile.set_child(this._tileContent);
+        this._slot.add(this._tile, { expand: true, x_fill: true, y_fill: true });
+        this.actor.add(this._slot, { expand: true, x_fill: true, y_fill: true });
+
+        // Slot pointer interactions (works identically whether docked or standalone)
+        this._slot.connect('button-press-event', (_actor, event) => this._onSlotButtonPress(event));
+        this._slot.connect('button-release-event', () => {
+            this._slot.remove_style_class_name('cbh-pressed');
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._slot.connect('leave-event', () => {
+            this._slot.remove_style_class_name('cbh-pressed');
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        // Attach tooltip directly to the slot so it follows the docked icon
+        this.set_applet_tooltip('');
+        this._slotTooltip = new Tooltips.PanelItemTooltip(
+            { actor: this._slot, _applet: this },
+            'Clipboard History',
+            orientation
+        );
 
         // Bind settings from settings-schema.json
         this.settings = new Settings.AppletSettings(this, metadata.uuid, instance_id);
@@ -46,30 +168,243 @@ class ClipboardHistoryApplet extends Applet.TextIconApplet {
         });
         this._store.load();
 
-        // Build popup menu
-        this.menuManager = new PopupMenu.PopupMenuManager(this);
-        this.menu = new Applet.AppletPopupMenu(this, orientation);
-        this.menuManager.addMenu(this.menu);
+        // Left-click popup menu anchored to this._slot (matches Fluent floating rounded flyout)
+        this.menu = new Applet.AppletPopupMenu({ actor: this._slot, _applet: this }, orientation);
+        this.menu.setCustomStyleClass('cbh-applet-menu');
+        this._menuManager.addMenu(this.menu);
         this._buildMenu();
 
-        this.menu.connect('open-state-changed', (menu, isOpen) => {
+        // Anchor right-click context menu to this._slot as well
+        this._applet_context_menu.sourceActor = this._slot;
+
+        this.menu.connect('open-state-changed', (_menu, isOpen) => {
+            this._slot.remove_style_class_name('cbh-pressed');
             if (isOpen) {
+                this._slot.add_style_class_name('cbh-open');
+                if (this._dockedHost)
+                    this._dockedHost.closeMenus(this._slot);
                 this._searchEntry.set_text('');
                 this._rebuildMenuLists();
-                GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                    if (this.menu.isOpen) {
+                if (this._focusIdleId > 0) {
+                    GLib.source_remove(this._focusIdleId);
+                    this._focusIdleId = 0;
+                }
+                this._focusIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    this._focusIdleId = 0;
+                    if (this.menu && this.menu.isOpen) {
                         global.stage.set_key_focus(this._searchEntry);
                     }
                     return GLib.SOURCE_REMOVE;
                 });
+            } else {
+                this._slot.remove_style_class_name('cbh-open');
             }
+        });
+
+        // Listen for Fluent Tray & Controls host docking / updates / theme changes
+        this._fluentHostsChangedId = this._fluentReg.connect('hosts-changed', () => this._syncDockState());
+        this._fluentHostUpdatedId = this._fluentReg.connect('host-updated', (_reg, host) => {
+            if (host === this._dockedHost) {
+                this._syncThemeFromHost();
+                this._updateIconDimensions();
+            }
+        });
+        this._fluentHostMenuId = this._fluentReg.connect('host-menu-opened', (_reg, host) => {
+            if (host === this._dockedHost && this.menu && this.menu.isOpen) {
+                this.menu.close(false);
+            }
+        });
+        this._fluentExternalMenuId = this._fluentReg.connect('external-menu-opened', (_reg, host, source) => {
+            if (host === this._dockedHost && source !== this._slot && this.menu && this.menu.isOpen) {
+                this.menu.close(false);
+            }
+        });
+
+        // Undock back into our own Cinnamon panel slot during Panel Edit Mode
+        this._panelEditModeId = global.settings.connect('changed::panel-edit-mode', () => {
+            this._onPanelEditModeChanged();
         });
 
         this._onKeybindingChanged();
         this._onPrivateModeChanged();
+        this._updateIconDimensions();
         this._updatePanelDisplay();
         this._startClipboardMonitor();
     }
+
+    // -------------------------------------------------------------------------
+    // Fluent Tray & Controls Auto-Docking
+    // -------------------------------------------------------------------------
+
+    _getMonitorIndex() {
+        if (this.panel && typeof this.panel.monitorIndex === 'number' && this.panel.monitorIndex >= 0) {
+            return this.panel.monitorIndex;
+        }
+        return Main.layoutManager.primaryIndex || 0;
+    }
+
+    _getEffectiveOrientation() {
+        return this._dockedHost ? this._dockedHost.getOrientation() : this._orientation;
+    }
+
+    _isVerticalPanel() {
+        let orient = this._getEffectiveOrientation();
+        return orient === St.Side.LEFT || orient === St.Side.RIGHT;
+    }
+
+    _syncDockState() {
+        if (!this._slot || this._slot.is_finalized())
+            return;
+
+        let editMode = global.settings.get_boolean('panel-edit-mode');
+        let targetHost = (!editMode && this.panel)
+            ? this._fluentReg.getHostForMonitor(this._getMonitorIndex())
+            : null;
+
+        if (targetHost === this._dockedHost) {
+            if (this._dockedHost) {
+                this._syncThemeFromHost();
+                this._updateIconDimensions();
+            }
+            return;
+        }
+
+        // Detach from previous host if any
+        if (this._dockedHost) {
+            this._dockedHost.detachWidget(this._slot);
+            this._dockedHost = null;
+        }
+
+        if (targetHost && targetHost.attachWidget(this._slot)) {
+            this._dockedHost = targetHost;
+            this.actor.hide();
+            this._syncThemeFromHost();
+            this._syncOrientationClasses(targetHost.getOrientation());
+        } else {
+            // Standalone in our own Cinnamon panel slot
+            let parent = this._slot.get_parent();
+            if (parent && parent !== this.actor)
+                parent.remove_child(this._slot);
+            if (this._slot.get_parent() !== this.actor)
+                this.actor.add(this._slot, { expand: true, x_fill: true, y_fill: true });
+            this.actor.show();
+            this._syncThemeStandalone();
+            this._syncOrientationClasses(this._orientation);
+        }
+
+        this._slot.reactive = !editMode;
+        this._updateIconDimensions();
+        this._updatePanelDisplay();
+    }
+
+    _syncThemeFromHost() {
+        if (!this._dockedHost || !this._slot || this._slot.is_finalized())
+            return;
+        this._applyPanelThemeClass(this._dockedHost.isDark());
+    }
+
+    _syncThemeStandalone() {
+        if (!this._slot || this._slot.is_finalized())
+            return;
+        let isDark = true;
+        try {
+            let fg = this.actor.get_theme_node().get_foreground_color();
+            if (fg && fg.alpha > 0) {
+                let lum = 0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue;
+                isDark = lum >= 128;
+            }
+        } catch (_e) {
+            // keep default dark
+        }
+        this._applyPanelThemeClass(isDark);
+    }
+
+    _applyPanelThemeClass(isDark) {
+        this._isDark = Boolean(isDark);
+        if (this._isDark) {
+            this._slot.remove_style_class_name('cbh-panel-light');
+            this._slot.add_style_class_name('cbh-panel-dark');
+        } else {
+            this._slot.remove_style_class_name('cbh-panel-dark');
+            this._slot.add_style_class_name('cbh-panel-light');
+        }
+    }
+
+    _syncOrientationClasses(orientation) {
+        let vertical = (orientation === St.Side.LEFT || orientation === St.Side.RIGHT);
+        if (this._slot && !this._slot.is_finalized()) {
+            this._slot.set_vertical(vertical);
+        }
+        if (this._tile && !this._tile.is_finalized()) {
+            this._tile.style_class = vertical ? 'cbh-fluent-tile-vertical' : 'cbh-fluent-tile';
+        }
+        if (this._slotTooltip) {
+            this._slotTooltip.orientation = orientation;
+        }
+        if (this.menu) {
+            this.menu.setOrientation(orientation);
+        }
+        if (this._applet_context_menu) {
+            this._applet_context_menu.setOrientation(orientation);
+        }
+    }
+
+    _onPanelEditModeChanged() {
+        let editMode = global.settings.get_boolean('panel-edit-mode');
+        if (editMode) {
+            if (this.menu && this.menu.isOpen)
+                this.menu.close(false);
+            if (this._slot)
+                this._slot.remove_style_class_name('cbh-pressed');
+        }
+        this._syncDockState();
+    }
+
+    _onSlotButtonPress(event) {
+        if (global.settings.get_boolean('panel-edit-mode'))
+            return Clutter.EVENT_PROPAGATE;
+
+        if (this._slotTooltip)
+            this._slotTooltip.hide();
+
+        let button = event.get_button();
+        if (button === 1) {
+            this._slot.add_style_class_name('cbh-pressed');
+            if (this._applet_context_menu && this._applet_context_menu.isOpen)
+                this._applet_context_menu.close(false);
+            this.menu.toggle();
+            return Clutter.EVENT_STOP;
+        }
+        if (button === 3) {
+            if (this.menu && this.menu.isOpen)
+                this.menu.close(false);
+            if (this._dockedHost)
+                this._dockedHost.closeMenus(this._slot);
+            if (this._applet_context_menu && this._applet_context_menu._getMenuItems().length > 0)
+                this._applet_context_menu.toggle();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _updateIconDimensions() {
+        if (!this._icon || this._icon.is_finalized())
+            return;
+
+        let baseSize = 16;
+        if (this._dockedHost) {
+            baseSize = this._dockedHost.getIconSize() || 16;
+        } else if (this.panel) {
+            let panelIconSize = this.getPanelIconSize(St.IconType.SYMBOLIC);
+            if (panelIconSize && panelIconSize > 0)
+                baseSize = panelIconSize;
+        }
+        this._icon.set_icon_size(baseSize);
+    }
+
+    // -------------------------------------------------------------------------
+    // Popup Menu & Clipboard History UI
+    // -------------------------------------------------------------------------
 
     _buildMenu() {
         // 1. Search bar
@@ -328,23 +663,26 @@ class ClipboardHistoryApplet extends Applet.TextIconApplet {
 
             this._store.add(normalized, true);
             this._updatePanelDisplay();
-            if (this.menu.isOpen) {
+            if (this.menu && this.menu.isOpen) {
                 this._rebuildMenuLists();
             }
         });
     }
 
     _updatePanelDisplay() {
-        if (this.show_topbar_preview) {
+        if (!this._panelLabel || this._panelLabel.is_finalized())
+            return;
+
+        if (this.show_topbar_preview && !this._isVerticalPanel()) {
             const all = this._store.getAll();
             if (all.length > 0) {
-                this.set_applet_label(this._formatPreview(all[0].text, 24));
-            } else {
-                this.set_applet_label('');
+                this._panelLabel.set_text(this._formatPreview(all[0].text, 24));
+                this._panelLabel.show();
+                return;
             }
-        } else {
-            this.set_applet_label('');
         }
+        this._panelLabel.set_text('');
+        this._panelLabel.hide();
     }
 
     _onKeybindingChanged() {
@@ -378,22 +716,107 @@ class ClipboardHistoryApplet extends Applet.TextIconApplet {
             this._privateModeSwitch.setToggleState(this.private_mode);
         }
         if (this.private_mode) {
-            this.actor.add_style_class_name('clipboard-history-private-panel');
-            this.set_applet_tooltip('Clipboard History (Private Mode)');
+            if (this._slot && !this._slot.is_finalized())
+                this._slot.add_style_class_name('clipboard-history-private-panel');
+            if (this._slotTooltip)
+                this._slotTooltip.set_text('Clipboard History (Private Mode)');
         } else {
-            this.actor.remove_style_class_name('clipboard-history-private-panel');
-            this.set_applet_tooltip('Clipboard History');
+            if (this._slot && !this._slot.is_finalized())
+                this._slot.remove_style_class_name('clipboard-history-private-panel');
+            if (this._slotTooltip)
+                this._slotTooltip.set_text('Clipboard History');
         }
     }
 
-    on_applet_clicked() {
-        this.menu.toggle();
+    // -------------------------------------------------------------------------
+    // Applet Lifecycle Callbacks
+    // -------------------------------------------------------------------------
+
+    on_applet_clicked(_event) {
+        // Clicks are handled directly on this._slot so docked & standalone behave identically
+    }
+
+    on_applet_added_to_panel() {
+        this._syncDockState();
+        this._updateIconDimensions();
+        this._updatePanelDisplay();
+    }
+
+    on_orientation_changed(orientation) {
+        this._orientation = orientation;
+        if (!this._dockedHost) {
+            this._syncOrientationClasses(orientation);
+        }
+        this._updateIconDimensions();
+        this._updatePanelDisplay();
+    }
+
+    on_panel_height_changed() {
+        this._updateIconDimensions();
+    }
+
+    on_panel_icon_size_changed(_size) {
+        this._updateIconDimensions();
     }
 
     on_applet_removed_from_panel() {
         this._stopClipboardMonitor();
         Main.keybindingManager.removeHotKey(KEYBINDING_ID);
-        this.settings.finalize();
+
+        if (this._focusIdleId > 0) {
+            GLib.source_remove(this._focusIdleId);
+            this._focusIdleId = 0;
+        }
+
+        // Detach cleanly from Fluent Tray & Controls before destroying our slot
+        if (this._dockedHost) {
+            this._dockedHost.detachWidget(this._slot);
+            this._dockedHost = null;
+        }
+
+        if (this._panelEditModeId > 0) {
+            try { global.settings.disconnect(this._panelEditModeId); } catch (_e) {}
+            this._panelEditModeId = 0;
+        }
+
+        if (this._fluentReg) {
+            if (this._fluentHostsChangedId > 0) {
+                this._fluentReg.disconnect(this._fluentHostsChangedId);
+                this._fluentHostsChangedId = 0;
+            }
+            if (this._fluentHostUpdatedId > 0) {
+                this._fluentReg.disconnect(this._fluentHostUpdatedId);
+                this._fluentHostUpdatedId = 0;
+            }
+            if (this._fluentHostMenuId > 0) {
+                this._fluentReg.disconnect(this._fluentHostMenuId);
+                this._fluentHostMenuId = 0;
+            }
+            if (this._fluentExternalMenuId > 0) {
+                this._fluentReg.disconnect(this._fluentExternalMenuId);
+                this._fluentExternalMenuId = 0;
+            }
+        }
+
+        if (this._slotTooltip) {
+            try { this._slotTooltip.destroy(); } catch (_e) {}
+            this._slotTooltip = null;
+        }
+
+        if (this.menu) {
+            this._menuManager.removeMenu(this.menu);
+            this.menu.destroy();
+            this.menu = null;
+        }
+
+        if (this._slot && !this._slot.is_finalized()) {
+            this._slot.destroy();
+            this._slot = null;
+        }
+
+        if (this.settings) {
+            this.settings.finalize();
+        }
     }
 }
 
